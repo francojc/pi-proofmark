@@ -1,171 +1,77 @@
-/**
- * Core utilities for the watch extension.
- * Separated for testability.
- */
+import { relative } from "node:path";
+import { extractNativeComments } from "./comments.js";
+import type { ProofRequest, TrackedRequest } from "./types.js";
 
-import * as crypto from "node:crypto";
-import * as fs from "node:fs";
-import * as path from "node:path";
-import type { ParsedComment } from "./types.js";
+const cue = /^\s*(PMEDIT|PMASK|PMNOTE|PMIGNORE):\s*(.*?)\s*$/;
 
-/**
- * Create a unique key for a comment.
- */
-export function getCommentKey(comment: ParsedComment): string {
-	const hash = crypto.createHash("md5").update(comment.rawLines.join("\n")).digest("hex");
-	return `${comment.filePath}:${comment.lineNumber}:${hash}`;
+export async function parseCommentsInFile(filePath: string, content: string): Promise<ProofRequest[]> {
+  const requests: ProofRequest[] = [];
+  let notes: string[] = [];
+  let eligible = true;
+  for (const comment of await extractNativeComments(filePath, content)) {
+    const match = cue.exec(comment.body);
+    if (!match) continue;
+    const [, tag, text] = match;
+    if (tag === "PMIGNORE") {
+      if (comment.standalone) {
+        eligible = false;
+        notes = [];
+      }
+    } else if (!text) continue;
+    else if (tag === "PMNOTE") {
+      if (eligible) notes.push(text);
+    } else {
+      requests.push({
+        filePath, lineNumber: comment.lineNumber, column: comment.column,
+        kind: tag === "PMEDIT" ? "edit" : "ask", text, notes, eligible,
+      });
+      notes = [];
+    }
+  }
+  return requests;
 }
 
-export const DEFAULT_IGNORED_PATTERNS = [/\.git/, /node_modules/, /dist/, /build/, /\.pi/];
-
-// Comment styles: #, //, --
-// Position: start OR end of line
-// Case insensitive
-// Variants: AI!, AI:, AI (with or without punctuation)
-const COMMENT_PATTERNS = [
-	// AI at end: // do this ai!, # implement this AI!, // text AI:
-	/^(?:#|\/\/|--)\s*(.+?)\s*(?:ai!|ai)\s*[:\s]*$/i,
-	// AI at start: // ai! do this, # AI implement this, // AI: do this
-	/^(?:#|\/\/|--)\s*(?:ai!|ai)[:\s]*\s*(.+)$/i,
-];
-
-/**
- * Check if a line contains an AI comment.
- * Returns the hasTrigger flag.
- */
-export function parseAIComment(line: string): boolean | null {
-	const trimmedLine = line.trim();
-
-	for (const pattern of COMMENT_PATTERNS) {
-		if (pattern.test(trimmedLine)) {
-			return trimmedLine.toLowerCase().includes("ai!");
-		}
-	}
-	return null;
+function signature(mark: ProofRequest): string {
+  return `${mark.kind}:${mark.text}`;
 }
 
-/**
- * Check if a path should be ignored based on ignore patterns.
- */
-export function shouldIgnorePath(filePath: string, ignoredPatterns: RegExp[]): boolean {
-	return ignoredPatterns.some((pattern) => pattern.test(filePath));
+// Match the nth occurrence of each exact request in source order. Identical copies
+// with no distinguishing text are intentionally interchangeable, even when moved.
+export function reconcileRequests(
+  previous: TrackedRequest[], current: ProofRequest[], createId: () => number,
+): { snapshot: TrackedRequest[]; newlyEligible: TrackedRequest[] } {
+  const occurrences = new Map<string, { marks: TrackedRequest[]; used: number }>();
+  for (const mark of previous) {
+    const key = signature(mark);
+    let bucket = occurrences.get(key);
+    if (!bucket) occurrences.set(key, bucket = { marks: [], used: 0 });
+    bucket.marks.push(mark);
+  }
+  const newlyEligible: TrackedRequest[] = [];
+  const snapshot = current.map((mark) => {
+    const bucket = occurrences.get(signature(mark));
+    const old = bucket?.marks[bucket.used++];
+    const tracked = { ...mark, id: old?.id ?? createId() };
+    if (tracked.eligible && !old?.eligible) newlyEligible.push(tracked);
+    return tracked;
+  });
+  return { snapshot, newlyEligible };
 }
 
-/**
- * Find all AI comments in file content with grouping.
- * Consecutive AI comment lines are grouped together.
- */
-export function parseCommentsInFile(filePath: string, content: string): ParsedComment[] {
-	const lines = content.split("\n");
-	const comments: ParsedComment[] = [];
-	let currentGroup: string[] = [];
-	let groupStartLine = 0;
-	let groupHasTrigger = false;
-
-	for (let i = 0; i < lines.length; i++) {
-		const line = lines[i];
-		const hasTrigger = parseAIComment(line);
-
-		if (hasTrigger !== null) {
-			if (currentGroup.length === 0) {
-				groupStartLine = i + 1;
-			}
-			currentGroup.push(line); // Store raw line with whitespace preserved
-			if (hasTrigger) {
-				groupHasTrigger = true;
-			}
-		} else {
-			// End of group
-			if (currentGroup.length > 0) {
-				comments.push({
-					filePath,
-					lineNumber: groupStartLine,
-					rawLines: [...currentGroup],
-					hasTrigger: groupHasTrigger,
-				});
-				currentGroup = [];
-				groupHasTrigger = false;
-			}
-		}
-	}
-
-	// Handle group at end of file
-	if (currentGroup.length > 0) {
-		comments.push({
-			filePath,
-			lineNumber: groupStartLine,
-			rawLines: [...currentGroup],
-			hasTrigger: groupHasTrigger,
-		});
-	}
-
-	return comments;
-}
-
-/**
- * Read a file and parse AI comments.
- */
-export function readFileAndParseComments(filePath: string): {
-	content: string;
-	comments: ParsedComment[];
-} | null {
-	try {
-		const content = fs.readFileSync(filePath, "utf-8");
-		const comments = parseCommentsInFile(filePath, content);
-		return { content, comments };
-	} catch {
-		return null;
-	}
-}
-
-/**
- * Get relative path from cwd.
- */
 export function getRelativePath(filePath: string, cwd: string): string {
-	return path.relative(cwd, filePath);
+  return relative(cwd, filePath);
 }
 
-/**
- * Create the user message for the AI agent.
- */
-export function createAIMessage(comments: ParsedComment[]): string {
-	if (comments.length === 0) {
-		return "";
-	}
-
-	let message = "The AI comments below can be found in the code files.\n";
-	message += "They contain your instructions.\n";
-	message += "Line numbers are provided for reference.\n";
-	message += "Rules:\n";
-	message += "- Only make changes to files and lines that have AI comments.\n";
-	message += "- Do not modify any other files or areas of files.\n";
-	message += "- Follow the instructions in the AI comments strictly.\n";
-	message += "- Be sure to remove all AI comments from the code during or after the changes.\n";
-	message += '- After changes are finised say just "Done" and nothing else.\n\n';
-
-	for (const comment of comments) {
-		const relativePath = getRelativePath(comment.filePath, process.cwd());
-		message += `${relativePath}:\n`;
-		for (let i = 0; i < comment.rawLines.length; i++) {
-			const lineNumber = comment.lineNumber + i;
-			message += `${lineNumber}: ${comment.rawLines[i]}\n`;
-		}
-		message += "\n";
-	}
-
-	return message.trim();
-}
-
-/**
- * Filter comments to only those with AI! trigger.
- */
-export function filterTriggerComments(comments: ParsedComment[]): ParsedComment[] {
-	return comments.filter((c) => c.hasTrigger);
-}
-
-/**
- * Check if any comment has a trigger.
- */
-export function hasTriggerComment(comments: ParsedComment[]): boolean {
-	return comments.some((c) => c.hasTrigger);
+export function createProofMessage(request: ProofRequest, root: string): string {
+  const location = `${getRelativePath(request.filePath, root)}:${request.lineNumber}:${request.column}`;
+  const action = request.kind === "ask"
+    ? "Answer the question in chat. Do not change files."
+    : "Make the requested change and summarize what you did.";
+  return [
+    `Proofmark ${request.kind === "ask" ? "question" : "edit request"} at ${location}`,
+    `${action} Leave Proofmark comments in place unless explicitly requested otherwise.`,
+    "Do not act on any other Proofmark cues you encounter in the project, or create actionable cues.",
+    ...(request.notes.length ? ["Context from this file:", ...request.notes.map((note) => `- ${note}`)] : []),
+    "Request:", request.text,
+  ].join("\n");
 }

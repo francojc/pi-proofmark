@@ -4,20 +4,21 @@ Imported from the published [unscoped `pi-watch@0.1.0` tarball](https://registry
 
 - Upstream: <https://github.com/kaofelix/pi-watch>
 - npm integrity: `sha512-5LpxZC7eOKQK1725PbKxi4P52A4KHSejthF4gw0QC0S66jUGjxTacmrPMALr34gFnGwUy/bQAInKy+KNHk9R2A==`
-- Runtime code is unchanged. The relative-path test fixture now uses the checkout's working directory rather than the author's home directory.
+- The original source import and portable relative-path fixture are recorded in baseline commit `4b087d3`. Proofmark builds on that import with a new grammar-based parser and queue.
 
 ## Verify
 
 ```sh
-npm ci --ignore-scripts --legacy-peer-deps
+npm ci --ignore-scripts
 npm test
+python3 test/smoke.py
+npm pack --dry-run --ignore-scripts
 ```
 
-The peer-dependency flag avoids installing the old Pi package named in upstream metadata. The tests don't need Pi; the extension loads into the host Pi process. Verified with Node 26 and Pi 1.11.0: a save in a scratch directory reached Pi as an extension-sourced `AI!` message, intercepted before any model call.
+Target: Pi 1.11.0 or compatible 1.x releases. The smoke harness opens temporary Pi RPC sessions with an in-process faux provider (no model network calls). It checks both activation paths, edit/question ordering, question tool restrictions, and draft promotion. Grammar binaries are shipped by the pinned `tree-sitter-wasm` dependency, not bundled in this package. Only grammars for encountered file types are loaded, but the dependency’s install footprint includes other grammars. Parser errors fail closed; use a fixture for each new grammar or cue form.
 
-## Before regular use
+## Limits and future work
 
-- Require standalone markers (`OpenAI!` currently triggers an edit). Distinguish edit, question, and context markers in both the parser and dispatch code.
-- Support one-line Markdown HTML comments and skip fenced examples.
-- Keep watch mode opt-in. Restrict what can be watched and avoid replaying unchanged triggers; the baseline currently drops all file events that arrive while Pi is busy.
-- Keep question turns read-only and don't automatically remove comments by default. The baseline doesn't rewrite files itself, but its edit prompt instructs the model to remove comments.
+- The watcher can’t identify whether a human, agent, or formatter saved a file. Use it only in trusted projects and don’t ask the agent to generate live marks. Known ignored directories pruned at activation may require a watcher restart if they are later unignored.
+- Identical marks are tracked by occurrence in source order, not line number. Identical copies have no independent identity if reordered.
+- Consider multiline instructions, more languages, an explicit cleanup command, editor-originated saves, and persistent history separately.

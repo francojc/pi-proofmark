@@ -1,194 +1,114 @@
-/**
- * CommentWatcher - Watches for file changes and detects AI comments.
- *
- * This class provides a higher-level abstraction over file watching that:
- * 1. Watches files using a Chokidar-compatible watcher
- * 2. Parses files for AI comments
- * 3. Manages pending comments across files
- * 4. Emits callbacks for AI comments and triggers (AI!)
- *
- * Behavior:
- * - AI comments (without !) are collected as pending changes
- * - AI! comments trigger the sending of all pending comments
- * - Event processing is paused while agent is editing files to avoid duplicates
- *
- * Usage:
- *   const watcher = new CommentWatcher(chokidarInstance, callbacks, options);
- *   watcher.watch("/path/to/watch");
- */
+import { parseCommentsInFile, reconcileRequests } from "./core.js";
+import type { FSWatcherLike, TrackedRequest } from "./types.js";
 
-import {
-	DEFAULT_IGNORED_PATTERNS,
-	hasTriggerComment,
-	readFileAndParseComments,
-	shouldIgnorePath,
-} from "./core.js";
-import type {
-	CommentWatcherCallbacks,
-	CommentWatcherOptions,
-	FSWatcherLike,
-	ParsedComment,
-	WatcherFactory,
-} from "./types.js";
-
-const DEFAULT_OPTIONS: Required<CommentWatcherOptions> = {
-	ignoredPatterns: DEFAULT_IGNORED_PATTERNS,
-	cwd: process.cwd(),
-	ignoreInitial: true,
-	stabilityThreshold: 500,
-	pollInterval: 50,
-};
+export interface WatcherOptions {
+  root: string;
+  watch: (root: string, options: { ignoreInitial: true; followSymlinks: false; awaitWriteFinish: { stabilityThreshold: number; pollInterval: number }; ignored: (path: string) => boolean }) => FSWatcherLike;
+  ignore: (path: string) => boolean;
+  ignoreWatch?: (path: string) => boolean;
+  read: (path: string) => Promise<string | undefined>;
+  isIdle: () => boolean;
+  dispatch: (request: TrackedRequest) => void | Promise<void>;
+  onError: (error: unknown) => void;
+  onReady?: () => void;
+}
 
 export class CommentWatcher {
-	private fsWatcher: FSWatcherLike | null = null;
-	private pendingComments: Map<string, ParsedComment[]> = new Map();
-	private callbacks: Required<CommentWatcherCallbacks>;
-	private options: Required<CommentWatcherOptions>;
-	private isWatching = false;
-	private isPaused = false;
+  private fsWatcher?: FSWatcherLike;
+  private snapshots = new Map<string, TrackedRequest[]>();
+  private queue = new Map<number, string>();
+  private serial = Promise.resolve();
+  private nextId = 0;
+  private closed = false;
 
-	constructor(
-		private watcherFactory: WatcherFactory,
-		callbacks: CommentWatcherCallbacks = {},
-		options: CommentWatcherOptions = {}
-	) {
-		this.options = { ...DEFAULT_OPTIONS, ...options };
-		this.callbacks = {
-			onAIComment: callbacks.onAIComment ?? (() => {}),
-			onAITrigger: callbacks.onAITrigger ?? (() => {}),
-			onReady: callbacks.onReady ?? (() => {}),
-			onError: callbacks.onError ?? (() => {}),
-		};
-	}
+  constructor(private options: WatcherOptions) {}
 
-	/**
-	 * Start watching a path for AI comments.
-	 */
-	watch(watchPath: string): void {
-		if (this.isWatching) {
-			this.close();
-		}
+  start(): void {
+    if (this.closed || this.fsWatcher) return;
+    this.fsWatcher = this.options.watch(this.options.root, {
+      ignoreInitial: true, followSymlinks: false,
+      awaitWriteFinish: { stabilityThreshold: 500, pollInterval: 50 },
+      ignored: this.options.ignoreWatch ?? this.options.ignore,
+    });
+    this.fsWatcher
+      .on("add", (path) => { void this.enqueue(() => this.observe(path)); })
+      .on("change", (path) => { void this.enqueue(() => this.observe(path)); })
+      .on("unlink", (path) => { void this.enqueue(async () => {
+        this.snapshots.delete(path);
+        this.prune(path, []);
+        await this.drain();
+      }); })
+      .on("ready", () => { if (!this.closed) this.options.onReady?.(); })
+      .on("error", (error) => { if (!this.closed) this.options.onError(error); });
+  }
 
-		this.fsWatcher = this.watcherFactory(watchPath, {
-			ignored: this.options.ignoredPatterns,
-			persistent: true,
-			ignoreInitial: this.options.ignoreInitial,
-			awaitWriteFinish: {
-				stabilityThreshold: this.options.stabilityThreshold,
-				pollInterval: this.options.pollInterval,
-			},
-		});
-		this.isWatching = true;
+  get pendingCount(): number { return this.queue.size; }
 
-		this.fsWatcher
-			.on("add", this.handleChange.bind(this))
-			.on("change", this.handleChange.bind(this))
-			.on("unlink", this.handleChange.bind(this))
-			.on("ready", () => this.callbacks.onReady())
-			.on("error", (error: Error) => this.callbacks.onError(error));
-	}
+  wake(): Promise<void> { return this.enqueue(() => this.drain()); }
 
-	/**
-	 * Stop watching and clean up resources.
-	 */
-	close(): void {
-		if (this.fsWatcher) {
-			void this.fsWatcher.close();
-			this.fsWatcher = null;
-		}
-		this.isWatching = false;
-		this.clearPending();
-	}
+  async close(): Promise<void> {
+    this.closed = true;
+    this.queue.clear();
+    this.snapshots.clear();
+    await this.fsWatcher?.close();
+  }
 
-	/**
-	 * Pause processing of file change events.
-	 * Useful for pausing while agent is editing files.
-	 */
-	pause(): void {
-		this.isPaused = true;
-	}
+  private enqueue(work: () => Promise<void>): Promise<void> {
+    this.serial = this.serial.then(async () => { if (!this.closed) await work(); }).catch((error) => {
+      if (!this.closed) this.options.onError(error);
+    });
+    return this.serial;
+  }
 
-	/**
-	 * Resume processing of file change events.
-	 */
-	resume(): void {
-		this.isPaused = false;
-	}
+  private prune(path: string, snapshot: TrackedRequest[]): void {
+    const eligible = new Set(snapshot.filter((mark) => mark.eligible).map((mark) => mark.id));
+    for (const [id, file] of this.queue) if (file === path && !eligible.has(id)) this.queue.delete(id);
+  }
 
-	/**
-	 * Check if the watcher is currently paused.
-	 */
-	isWatcherPaused(): boolean {
-		return this.isPaused;
-	}
+  private async readMarks(path: string) {
+    if (this.options.ignore(path)) return undefined;
+    const source = await this.options.read(path);
+    if (source === undefined) return undefined;
+    return parseCommentsInFile(path, source);
+  }
 
-	/**
-	 * Clear all pending comments.
-	 */
-	clearPending(): void {
-		this.pendingComments.clear();
-	}
+  private async observe(path: string): Promise<void> {
+    const marks = await this.readMarks(path);
+    if (this.closed) return;
+    if (marks === undefined) {
+      this.snapshots.delete(path);
+      this.prune(path, []);
+    } else {
+      const { snapshot, newlyEligible } = reconcileRequests(this.snapshots.get(path) ?? [], marks, () => ++this.nextId);
+      if (snapshot.length) this.snapshots.set(path, snapshot);
+      else this.snapshots.delete(path);
+      this.prune(path, snapshot);
+      for (const mark of newlyEligible) this.queue.set(mark.id, path);
+    }
+    await this.drain();
+  }
 
-	/**
-	 * Get all currently pending comments.
-	 */
-	getPendingComments(): ParsedComment[] {
-		const allComments: ParsedComment[] = [];
-		for (const fileComments of this.pendingComments.values()) {
-			allComments.push(...fileComments);
-		}
-		return allComments;
-	}
-
-	/**
-	 * Handle file change events from the file system watcher.
-	 */
-	private handleChange(filePath: string): void {
-		// Skip processing if paused (e.g., while agent is editing files)
-		if (this.isPaused) {
-			return;
-		}
-
-		if (shouldIgnorePath(filePath, this.options.ignoredPatterns)) {
-			return;
-		}
-
-		const result = readFileAndParseComments(filePath);
-
-		if (!result) {
-			// File not readable - remove any pending comments for this file
-			this.pendingComments.delete(filePath);
-			return;
-		}
-
-		const { comments } = result;
-
-		if (comments.length === 0) {
-			// No AI comments - remove any pending for this file
-			this.pendingComments.delete(filePath);
-			return;
-		}
-
-		// Update pending comments for this file
-		this.pendingComments.set(filePath, comments);
-
-		// Emit callbacks for each AI comment (non-trigger)
-		for (const comment of comments) {
-			if (!comment.hasTrigger) {
-				this.callbacks.onAIComment(comment, this.getPendingComments());
-			}
-		}
-
-		// Check if any comment has a trigger (AI!)
-		if (hasTriggerComment(comments)) {
-			// Collect all pending comments from all files
-			const allComments = this.getPendingComments();
-
-			// Emit trigger callback
-			this.callbacks.onAITrigger(allComments);
-
-			// Clear pending comments after sending
-			this.clearPending();
-		}
-	}
+  private async drain(): Promise<void> {
+    for (const [id, path] of this.queue) {
+      if (this.closed || !this.options.isIdle()) return;
+      let current: TrackedRequest | undefined;
+      try {
+        const marks = await this.readMarks(path);
+        // Do not record unseen marks from a revalidation read. The stabilized save event owns additions.
+        if (marks) current = reconcileRequests(this.snapshots.get(path) ?? [], marks, () => -1)
+          .snapshot.find((mark) => mark.id === id && mark.eligible);
+      } catch (error) {
+        if (!this.closed) this.options.onError(error);
+      }
+      if (this.closed || !this.options.isIdle()) return;
+      this.queue.delete(id);
+      if (!current) continue;
+      try {
+        await this.options.dispatch(current);
+        return;
+      } catch (error) {
+        if (!this.closed) this.options.onError(error);
+      }
+    }
+  }
 }

@@ -1,137 +1,67 @@
-/**
- * Watch Extension
- *
- * Watches for file changes in the current directory and scans for AI comments.
- * Collects AI comments until an AI! trigger is found, then sends all comments to the agent.
- *
- * Comment styles supported: #, //, --
- * Position: AI can be at start or end of comment line
- * Case insensitive: ai, AI both work
- *
- * AI - collects comment, doesn't trigger
- * AI! - triggers action with all collected comments
- *
- * Consecutive AI comments are grouped together.
- * Comments can span multiple files until an AI! is found.
- *
- * Usage:
- *   pi --watch
- *
- * Examples:
- *   // AI! Add error handling
- *   // Add error handling AI!
- *   # ai refactor to be cleaner
- *   -- make this faster AI!
- */
-
-import type { ExtensionAPI } from "@mariozechner/pi-coding-agent";
-import chokidar from "chokidar";
-import { createAIMessage, DEFAULT_IGNORED_PATTERNS } from "./core.js";
-import type { ParsedComment } from "./types.js";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { openProject } from "./project.js";
+import { registerProofTurns } from "./turns.js";
 import { CommentWatcher } from "./watcher.js";
 
 export default function (pi: ExtensionAPI) {
-	// Register the --watch flag
-	pi.registerFlag("watch", {
-		description: "Watch current directory for file changes with AI comments",
-		type: "boolean",
-		default: false,
-	});
+  let active: { root: string; watcher: CommentWatcher } | undefined;
+  let starting = false;
+  let generation = 0;
 
-	let commentWatcher: CommentWatcher | null = null;
-	let watchCwd: string | null = null;
-	let watchCtx: { hasUI: boolean; ui: { notify: (message: string, type: string) => void } } | null =
-		null;
+  const turns = registerProofTurns(pi, () => { void active?.watcher.wake(); });
+  const notify = (ctx: ExtensionContext, text: string, type: "info" | "warning" | "error" = "info") => {
+    if (ctx.hasUI) ctx.ui.notify(text, type);
+  };
 
-	// Pause watching while agent is editing files to avoid re-triggering
-	pi.on("agent_start", async () => {
-		commentWatcher?.pause();
-	});
+  async function start(ctx: ExtensionContext) {
+    if (active || starting) {
+      notify(ctx, active ? `Proofmark is already watching ${active.root}.` : "Proofmark is starting.");
+      return;
+    }
+    starting = true;
+    const token = ++generation;
+    try {
+      const [{ watch }, project] = await Promise.all([import("chokidar"), openProject(ctx.cwd)]);
+      if (token !== generation) return;
+      const watcher = new CommentWatcher({
+        root: project.root, watch, ignore: project.ignorePath, ignoreWatch: project.ignoreWatch,
+        read: project.read, isIdle: () => turns.isIdle(ctx),
+        dispatch: (request) => turns.dispatch(request, ctx),
+        onReady: () => notify(ctx, `Proofmark watching ${project.root}.`),
+        onError: (error) => notify(ctx, `Proofmark: ${error instanceof Error ? error.message : String(error)}`, "error"),
+      });
+      active = { root: project.root, watcher };
+      try { watcher.start(); }
+      catch (error) { await stop(); throw error; }
+    } catch (error) {
+      notify(ctx, `Could not start Proofmark: ${error instanceof Error ? error.message : String(error)}`, "error");
+    } finally {
+      if (token === generation) starting = false;
+    }
+  }
 
-	pi.on("agent_end", async () => {
-		commentWatcher?.resume();
-		if (watchCtx?.hasUI && watchCwd) {
-			watchCtx.ui.notify(`Watching ${watchCwd} for AI comments...`, "info");
-		}
-	});
+  async function stop() {
+    generation++;
+    starting = false;
+    const previous = active;
+    active = undefined;
+    await previous?.watcher.close();
+  }
 
-	pi.on("session_start", async (_event, ctx) => {
-		if (!pi.getFlag("watch")) {
-			return;
-		}
-
-		const cwd = ctx.cwd;
-		watchCwd = cwd;
-		watchCtx = { hasUI: ctx.hasUI, ui: ctx.ui };
-		const ignoredPatterns = DEFAULT_IGNORED_PATTERNS;
-
-		// Create comment watcher with Chokidar factory
-		commentWatcher = new CommentWatcher(
-			(paths, options) => chokidar.watch(paths, options),
-			{
-				onAIComment: (_comment: ParsedComment, allPending: ParsedComment[]) => {
-					if (!ctx.hasUI) return;
-					const uniqueFiles = new Set(allPending.map((c) => c.filePath));
-					ctx.ui.notify(
-						`${allPending.length} AI comment${allPending.length > 1 ? "s" : ""} collected from ${uniqueFiles.size} file${uniqueFiles.size > 1 ? "s" : ""}.`,
-						"info"
-					);
-				},
-
-				onAITrigger: (comments: ParsedComment[]) => {
-					if (comments.length === 0) return;
-
-					// Send the message
-					const message = createAIMessage(comments);
-
-					try {
-						pi.sendUserMessage(message, { deliverAs: "followUp" });
-
-						if (ctx.hasUI) {
-							const uniqueFiles = new Set(comments.map((c) => c.filePath));
-							ctx.ui.notify(
-								`AI! comment found (sending ${comments.length} comment${comments.length > 1 ? "s" : ""} from ${uniqueFiles.size} file${uniqueFiles.size > 1 ? "s" : ""})`,
-								"info"
-							);
-						}
-					} catch (error) {
-						if (ctx.hasUI) {
-							ctx.ui.notify(`Error sending message: ${error}`, "error");
-						}
-					}
-				},
-
-				onReady: () => {
-					if (ctx.hasUI) {
-						ctx.ui.notify(`Watching ${cwd} for AI comments...`, "info");
-					}
-				},
-
-				onError: (error: Error) => {
-					if (ctx.hasUI) {
-						ctx.ui.notify(`Watcher error: ${error.message}`, "error");
-					}
-				},
-			},
-			{
-				cwd,
-				ignoredPatterns,
-				ignoreInitial: true,
-				stabilityThreshold: 500,
-				pollInterval: 50,
-			}
-		);
-
-		// Start watching
-		commentWatcher.watch(cwd);
-	});
-
-	pi.on("session_shutdown", async () => {
-		if (commentWatcher) {
-			commentWatcher.close();
-			commentWatcher = null;
-		}
-		watchCwd = null;
-		watchCtx = null;
-	});
+  pi.registerFlag("proof", { type: "boolean", default: false, description: "Watch this project for Proofmark comments" });
+  pi.registerCommand("proof", {
+    description: "Start Proofmark, or use /proof stop or /proof status",
+    handler: async (args, ctx) => {
+      switch (args.trim()) {
+        case "": await start(ctx); break;
+        case "stop": await stop(); notify(ctx, "Proofmark is off."); break;
+        case "status": notify(ctx, active
+          ? `Proofmark watching ${active.root}; ${active.watcher.pendingCount} pending.`
+          : starting ? "Proofmark is starting." : "Proofmark is off."); break;
+        default: notify(ctx, "Usage: /proof [stop|status]", "warning");
+      }
+    },
+  });
+  pi.on("session_start", async (_event, ctx) => { if (pi.getFlag("proof")) await start(ctx); });
+  pi.on("session_shutdown", async () => { await stop(); });
 }

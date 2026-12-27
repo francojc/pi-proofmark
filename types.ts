@@ -1,49 +1,22 @@
-/**
- * Type definitions for the comment watcher.
- */
+export type RequestKind = "edit" | "ask";
 
-export interface ParsedComment {
-	filePath: string;
-	lineNumber: number;
-	rawLines: string[]; // Full comment lines including markers and AI
-	hasTrigger: boolean; // true for AI!, false for AI
+export interface ProofRequest {
+  filePath: string;
+  lineNumber: number;
+  column: number;
+  kind: RequestKind;
+  text: string;
+  notes: string[];
+  eligible: boolean;
 }
 
-export interface CommentWatcherOptions {
-	/** Patterns to ignore when watching files */
-	ignoredPatterns?: RegExp[];
-	/** Current working directory for relative paths */
-	cwd?: string;
-	/** Whether to ignore initial files when starting watch */
-	ignoreInitial?: boolean;
-	/** Stability threshold for file writes (ms) */
-	stabilityThreshold?: number;
-	/** Poll interval for file writes (ms) */
-	pollInterval?: number;
+export interface TrackedRequest extends ProofRequest {
+  id: number;
 }
-
-export type CommentWatcherCallback = (comment: ParsedComment, allPending: ParsedComment[]) => void;
-
-export type TriggerCallback = (comments: ParsedComment[]) => void;
-
-export interface CommentWatcherCallbacks {
-	/** Called when an AI comment (without trigger) is found */
-	onAIComment?: CommentWatcherCallback;
-	/** Called when an AI! comment (with trigger) is found */
-	onAITrigger?: TriggerCallback;
-	/** Called when the watcher is ready */
-	onReady?: () => void;
-	/** Called when an error occurs */
-	onError?: (error: Error) => void;
-}
-
-export type WatcherFactory = (
-	paths: string | string[],
-	options?: Record<string, unknown>
-) => FSWatcherLike;
 
 export interface FSWatcherLike {
-	/** Close the watcher */
-	close(): Promise<void>;
-	on(event: string, listener: (...args: unknown[]) => void): FSWatcherLike;
+  close(): Promise<void>;
+  on(event: "add" | "change" | "unlink", listener: (path: string) => void): this;
+  on(event: "ready", listener: () => void): this;
+  on(event: "error", listener: (error: unknown) => void): this;
 }
