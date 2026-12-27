@@ -8,19 +8,19 @@ Bring Aider’s save-to-ask and save-to-edit workflow to Pi without leaving the 
 
 Use uppercase, prefix-only `KEYWORD:` cues at the start of real native comment bodies, after optional comment padding. Use the same literal colon in every language; no `AI` or punctuation aliases. Accept one-line comments, including trailing comments where the language supports them. Start with these native wrappers:
 
-| Files | Examples |
-|---|---|
-| Markdown, HTML | `<!-- PMEDIT: Tighten this paragraph. -->` |
-| Lua | `-- PMASK: Why is this cached?` |
-| Bash, R, Python | `# PMNOTE: Preserve the output format.` |
-| Typst, TypeScript | `// PMEDIT: Extract a helper.` |
+| Files             | Examples                                   |
+| ----------------- | ------------------------------------------ |
+| Markdown, HTML    | `<!-- PMEDIT: Tighten this paragraph. -->` |
+| Lua               | `-- PMASK: Why is this cached?`            |
+| Bash, R, Python   | `# PMNOTE: Preserve the output format.`    |
+| Typst, TypeScript | `// PMEDIT: Extract a helper.`             |
 
-| Cue | Behavior |
-|---|---|
-| `PMEDIT:` | Start a Pi edit turn; keep the mark in source. |
-| `PMASK:` | Start a separate read-only Pi turn; keep the mark in source. |
-| `PMNOTE:` | Attach preceding notes to the next actionable mark in file order. Context stays in that file; changing a note alone never triggers a turn. |
-| `PMIGNORE:` | Stop scanning that file at the first standalone marker. Allow an optional reason. No resume marker in v1. |
+| Cue         | Behavior                                                                                                                                   |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `PMEDIT:`   | Start a Pi edit turn; keep the mark in source.                                                                                             |
+| `PMASK:`    | Start a separate read-only Pi turn; keep the mark in source.                                                                               |
+| `PMNOTE:`   | Attach preceding notes to the next actionable mark in file order. Context stays in that file; changing a note alone never triggers a turn. |
+| `PMIGNORE:` | Stop scanning that file at the first standalone marker. Allow an optional reason. No resume marker in v1.                                  |
 
 Require nonblank request/note bodies. Ignore marker text inside strings, prose, and Markdown examples. `PMIGNORE:` affects only Proofmark, never Neovim highlighting or search. Moving it below an unchanged draft promotes that mark on save; marks that stayed eligible do not replay. Moving it above a queued mark cancels the pending dispatch, but cannot undo a turn already sent to Pi.
 

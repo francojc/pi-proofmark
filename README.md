@@ -16,21 +16,21 @@ pi -e ~/.local/dev/pi-proofmark/index.ts --proof
 
 Use uppercase cues at the start of a real one-line comment body. A request or note needs text after the colon.
 
-| Cue | Effect |
-| --- | --- |
-| `PMEDIT:` | One edit turn with Pi’s normal tools. |
-| `PMASK:` | One question turn with only active built-in read tools. |
-| `PMNOTE:` | Context for the next request in the same file. Never triggers by itself. |
+| Cue         | Effect                                                                                       |
+| ----------- | -------------------------------------------------------------------------------------------- |
+| `PMEDIT:`   | One edit turn with Pi’s normal tools.                                                        |
+| `PMASK:`    | One question turn with only active built-in read tools.                                      |
+| `PMNOTE:`   | Context for the next request in the same file. Never triggers by itself.                     |
 | `PMIGNORE:` | Stop processing cues below this standalone comment in this file. An optional reason is fine. |
 
 Example snippet expansions (replace `TEXT` with a placeholder in your snippet engine):
 
-| File type | Edit | Question |
-| --- | --- | --- |
-| Markdown, HTML | `<!-- PMEDIT: TEXT -->` | `<!-- PMASK: TEXT -->` |
-| Lua | `-- PMEDIT: TEXT` | `-- PMASK: TEXT` |
-| Bash, R, Python | `# PMEDIT: TEXT` | `# PMASK: TEXT` |
-| Typst, TypeScript | `// PMEDIT: TEXT` | `// PMASK: TEXT` |
+| File type         | Edit                    | Question               |
+| ----------------- | ----------------------- | ---------------------- |
+| Markdown, HTML    | `<!-- PMEDIT: TEXT -->` | `<!-- PMASK: TEXT -->` |
+| Lua               | `-- PMEDIT: TEXT`       | `-- PMASK: TEXT`       |
+| Bash, R, Python   | `# PMEDIT: TEXT`        | `# PMASK: TEXT`        |
+| Typst, TypeScript | `// PMEDIT: TEXT`       | `// PMASK: TEXT`       |
 
 Use the same wrappers for `PMNOTE:` and `PMIGNORE:`. Proofmark recognises `.sh`, `.bash`, `.bats` and extensionless Bash scripts with a Bash shebang; TypeScript includes `.tsx`, `.mts`, and `.cts`. Strings, Markdown code examples, and unsupported or syntactically ambiguous files don’t trigger turns.
 
