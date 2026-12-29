@@ -23,6 +23,7 @@ def run(use_flag):
         visible.write_text(cues + cutoff + draft)
         events = base / "events.jsonl"
         events.touch()
+        gate = base / "resume-provider"
         command = ["pi", "--agent-dir", str(agent), "--mode", "rpc", "--no-session",
                    "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-context-files",
                    "-e", str(REPO / "index.ts"), "-e", str(REPO / "test/smoke-provider.ts"),
@@ -32,7 +33,7 @@ def run(use_flag):
         with (base / "rpc.log").open("w+") as rpc_log:
             pi = subprocess.Popen(command, cwd=project, text=True, stdin=subprocess.PIPE,
                                   stdout=rpc_log, stderr=subprocess.STDOUT,
-                                  env={**os.environ, "PROOF_SMOKE_LOG": str(events)})
+                                  env={**os.environ, "PROOF_SMOKE_LOG": str(events), "PROOF_SMOKE_GATE": str(gate)})
 
             def transcript():
                 return (base / "rpc.log").read_text()
@@ -62,17 +63,34 @@ def run(use_flag):
                 if not use_flag:
                     prompt("/proof status")
                     wait(lambda: "Proofmark is off" in transcript(), "plain Pi must be inactive")
+                    prompt("/proof inspect visible.lua")
+                    wait(lambda: "[eligible] visible.lua:1:1 PMASK" in transcript(), "preview while inactive")
+                    assert "[draft] visible.lua:4:1 PMASK" in transcript(), transcript()
                     visible.write_text(cues + cutoff + draft + "\n")
                     time.sleep(0.7)
                     assert not starts(), transcript()
                     prompt("/proof")
                 wait(lambda: "Proofmark watching" in transcript(), "watch activation")
-                assert not starts(), "existing marks must not trigger on activation"
+                prompt("/proof inspect visible.lua")
+                wait(lambda: "[next save] visible.lua:2:1 PMEDIT" in transcript(), "preview while watching")
+                assert not starts(), "neither preview nor activation should dispatch existing marks"
+                prompt("/proof clear")
+                wait(lambda: "no queued requests to clear" in transcript(), "clear command while watching")
                 visible.write_text(cues + cutoff + draft + "\n\n")
+                wait(lambda: len(starts()) == 1, "first request starts")
+                prompt("/proof status")
+                wait(lambda: "In flight: visible.lua:1:1 PMASK" in transcript(), "status shows running request")
+                assert "Queued: visible.lua:2:1 PMEDIT" in transcript(), transcript()
+                gate.touch()
                 wait(lambda: len(settled()) >= 2, "first save must trigger separate turns")
                 assert [(e["ask"], e["text"].splitlines()[-1]) for e in starts()] == [
                     (True, "genuine question"), (False, "genuine edit")], entries()
                 assert "promoted draft" not in starts()[0]["text"]
+                question, edit = (e["text"] for e in starts())
+                assert "edit anchor" not in question, question
+                assert "edit request at visible.lua:2:1" in edit, edit
+                assert "edit the relevant content below the comment" in edit, edit
+                assert "place it directly below the comment" in edit, edit
                 provider_calls = [e for e in entries() if e["event"] == "provider"]
                 assert "read" in provider_calls[0]["tools"] and "write" not in provider_calls[0]["tools"], entries()
                 assert "write" in provider_calls[-1]["tools"], entries()
@@ -92,6 +110,7 @@ def run(use_flag):
                 time.sleep(0.7)
                 assert len(starts()) == 3, entries()
             finally:
+                gate.touch()
                 pi.stdin.close()
                 try:
                     pi.wait(timeout=3)

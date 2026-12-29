@@ -55,6 +55,8 @@ it("isolates the typed question run, rejects overrides, and restores edit tools 
 	const turns = registerProofTurns(pi, onIdle);
 	turns.dispatch(request, ctx);
 	expect(turns.isIdle(ctx)).toBe(false);
+	expect(turns.currentRequest).toBe(request);
+	expect(turns.currentRequest).toBe(request);
 	const message = sendMessage.mock.calls[0][0];
 	const before = handlerFor("before_agent_start");
 	const tool = handlerFor("tool_call");
@@ -74,6 +76,8 @@ it("isolates the typed question run, rejects overrides, and restores edit tools 
 	handlerFor("agent_settled")();
 	expect(activated).toEqual(prior);
 	expect(turns.isIdle(ctx)).toBe(true);
+	expect(turns.currentRequest).toBeUndefined();
+	expect(turns.currentRequest).toBeUndefined();
 	expect(onIdle).toHaveBeenCalledOnce();
 	turns.dispatch({ ...request, kind: "edit" }, ctx);
 	expect(sendUserMessage).toHaveBeenCalledOnce();

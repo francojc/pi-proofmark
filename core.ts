@@ -86,7 +86,7 @@ export function createProofMessage(
 	const action =
 		request.kind === "ask"
 			? "Answer the question in chat. Do not change files."
-			: "Make the requested change and summarize what you did.";
+			: "Use the PMEDIT comment at this location as the edit anchor. Unless the request explicitly names a different target, edit the relevant content below the comment in this file. If inserting new content, place it directly below the comment’s line. If the target below the comment is unclear, ask in chat rather than guessing. Summarize what you did.";
 	return [
 		`Proofmark ${request.kind === "ask" ? "question" : "edit request"} at ${location}`,
 		`${action} Leave Proofmark comments in place unless explicitly requested otherwise.`,

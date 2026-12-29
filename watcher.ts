@@ -1,5 +1,5 @@
 import { parseCommentsInFile, reconcileRequests } from "./core.js";
-import type { FSWatcherLike, TrackedRequest } from "./types.js";
+import type { FSWatcherLike, ProofRequest, TrackedRequest } from "./types.js";
 
 export interface WatcherOptions {
 	root: string;
@@ -63,6 +63,36 @@ export class CommentWatcher {
 
 	get pendingCount(): number {
 		return this.queue.size;
+	}
+
+	clearPending(): number {
+		const count = this.queue.size;
+		this.queue.clear();
+		return count;
+	}
+
+	getPendingRequests(limit: number): TrackedRequest[] {
+		const pending: TrackedRequest[] = [];
+		for (const [id, path] of this.queue) {
+			if (pending.length >= limit) break;
+			const request = this.snapshots.get(path)?.find((mark) => mark.id === id);
+			if (request) pending.push(request);
+		}
+		return pending;
+	}
+
+	preview(path: string, marks: ProofRequest[]) {
+		const { snapshot, newlyEligible } = reconcileRequests(
+			this.snapshots.get(path) ?? [],
+			marks,
+			() => -1,
+		);
+		const newMarks = new Set(newlyEligible);
+		return snapshot.map((mark) => {
+			if (!mark.eligible) return "draft";
+			if (newMarks.has(mark)) return "next save";
+			return this.queue.has(mark.id) ? "queued" : "already seen";
+		});
 	}
 
 	wake(): Promise<void> {
@@ -139,8 +169,8 @@ export class CommentWatcher {
 				if (!this.closed) this.options.onError(error);
 			}
 			if (this.closed || !this.options.isIdle()) return;
-			this.queue.delete(id);
-			if (!current) continue;
+			// A command can clear the queue while this request is being revalidated.
+			if (!this.queue.delete(id) || !current) continue;
 			try {
 				await this.options.dispatch(current);
 				return;

@@ -1,4 +1,5 @@
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync } from "node:fs";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { FauxResponseFactory } from "@earendil-works/pi-ai";
 import {
 	fauxAssistantMessage,
@@ -20,13 +21,18 @@ export default function (pi: ExtensionAPI) {
 	});
 	let ask = false;
 	let calls = 0;
-	const answer: FauxResponseFactory = (context) => {
+	const answer: FauxResponseFactory = async (context) => {
 		provider.appendResponses([answer]);
 		record({
 			event: "provider",
 			tools: getCurrentTools(context.messages).map((tool) => tool.name),
 		});
 		if (ask && calls++ === 0) {
+			const gate = process.env.PROOF_SMOKE_GATE;
+			if (gate && !existsSync(gate)) {
+				const deadline = Date.now() + 10_000;
+				while (!existsSync(gate) && Date.now() < deadline) await sleep(20);
+			}
 			return fauxAssistantMessage(
 				[
 					fauxToolCall("read", { path: "visible.lua" }),

@@ -10,7 +10,7 @@ const questionType = "pi-proofmark:question";
 const readOnly = new Set(["read", "grep", "find", "ls"]);
 
 export function registerProofTurns(pi: ExtensionAPI, onIdle: () => void) {
-	let pending: { kind: "edit" | "ask"; token: string } | undefined;
+	let pending: { request: TrackedRequest; token: string } | undefined;
 	let guard: { prior: string[]; allowed: Set<string> } | undefined;
 	let watchdog: ReturnType<typeof setInterval> | undefined;
 
@@ -37,7 +37,7 @@ export function registerProofTurns(pi: ExtensionAPI, onIdle: () => void) {
 
 	pi.on("before_agent_start", (event) => {
 		if (
-			pending?.kind !== "ask" ||
+			pending?.request.kind !== "ask" ||
 			event.messageType !== "custom" ||
 			event.message.customType !== questionType ||
 			event.message.details !== pending.token ||
@@ -74,6 +74,9 @@ export function registerProofTurns(pi: ExtensionAPI, onIdle: () => void) {
 	});
 
 	return {
+		get currentRequest() {
+			return pending?.request;
+		},
 		isIdle(ctx: ExtensionContext): boolean {
 			return !pending && ctx.isIdle() && !ctx.hasPendingMessages();
 		},
@@ -81,7 +84,7 @@ export function registerProofTurns(pi: ExtensionAPI, onIdle: () => void) {
 			if (!ctx.model) throw new Error("No Pi model is selected.");
 			const content = createProofMessage(request, ctx.cwd);
 			const token = randomUUID();
-			pending = { kind: request.kind, token };
+			pending = { request, token };
 			try {
 				if (request.kind === "ask") {
 					// A typed message identifies the exact run in before_agent_start. Ordinary user
