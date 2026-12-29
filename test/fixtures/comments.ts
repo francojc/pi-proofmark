@@ -5,6 +5,12 @@ export const nativeFixtures = [
 			"<!-- PMNOTE: yes -->\n\nText `<!-- PMEDIT: no -->` <!-- PMASK: yes -->\n\n```html\n<!-- PMEDIT: no -->\n```\n\n    <!-- PMEDIT: no -->\n",
 		expected: ["PMNOTE: yes", "PMASK: yes"],
 	},
+	...["demo.qmd", "demo.Rmd"].map((file) => ({
+		file,
+		source:
+			"---\ntitle: Demo\n---\n\n<!-- PMEDIT: revise prose -->\n\nSome prose.\n\n```{r}\n#| label: demo\n# PMEDIT: ignore code\n<!-- PMEDIT: ignore fenced example -->\n```\n\n<!-- PMASK: ask about prose -->\n",
+		expected: ["PMEDIT: revise prose", "PMASK: ask about prose"],
+	})),
 	{
 		file: "demo.html",
 		source:

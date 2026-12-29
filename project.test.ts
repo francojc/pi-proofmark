@@ -16,6 +16,9 @@ it("scopes reads to a project, skips ignored and unsafe files, and respects new 
 		execFileSync("git", ["init", "-q", root]);
 		const script = "#!/usr/bin/env bash\n# PMASK: visible\n";
 		await writeFile(join(sub, "script"), script);
+		const markdown = "<!-- PMASK: prose -->";
+		for (const file of ["demo.qmd", "demo.Rmd"])
+			await writeFile(join(sub, file), markdown);
 		await writeFile(join(root, ".gitignore"), "ignored/\n");
 		await writeFile(join(ignored, "x.lua"), "-- PMEDIT: no");
 		await writeFile(join(base, "outside.lua"), "-- PMEDIT: no");
@@ -38,6 +41,8 @@ it("scopes reads to a project, skips ignored and unsafe files, and respects new 
 			expect(await project.read(path)).toBeUndefined();
 		}
 		expect(await project.read(join(sub, "script"))).toBe(script);
+		for (const file of ["demo.qmd", "demo.Rmd"])
+			expect(await project.read(join(sub, file))).toBe(markdown);
 		await writeFile(join(root, ".gitignore"), "ignored/\nsub/script\n");
 		expect(await project.read(join(sub, "script"))).toBeUndefined();
 	} finally {

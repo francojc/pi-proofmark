@@ -30,16 +30,16 @@ Use uppercase cues at the start of a real one-line comment body. A request or no
 
 Example snippet expansions (replace `TEXT` with a placeholder in your snippet engine):
 
-| File type         | Edit                    | Question               |
-| ----------------- | ----------------------- | ---------------------- |
-| Markdown, HTML    | `<!-- PMEDIT: TEXT -->` | `<!-- PMASK: TEXT -->` |
-| Lua               | `-- PMEDIT: TEXT`       | `-- PMASK: TEXT`       |
-| Bash, R, Python   | `# PMEDIT: TEXT`        | `# PMASK: TEXT`        |
-| Typst, TypeScript | `// PMEDIT: TEXT`       | `// PMASK: TEXT`       |
+| File type                          | Edit                    | Question               |
+| ---------------------------------- | ----------------------- | ---------------------- |
+| Markdown, Quarto, R Markdown, HTML | `<!-- PMEDIT: TEXT -->` | `<!-- PMASK: TEXT -->` |
+| Lua                                | `-- PMEDIT: TEXT`       | `-- PMASK: TEXT`       |
+| Bash, R, Python                    | `# PMEDIT: TEXT`        | `# PMASK: TEXT`        |
+| Typst, TypeScript                  | `// PMEDIT: TEXT`       | `// PMASK: TEXT`       |
 
 Put `PMEDIT:` on the line just before the text or code you want changed. Pi uses the comment as the edit anchor: it edits the relevant content below it or inserts new content directly below the comment. Name a different target explicitly if needed. The comment itself stays in place unless you ask Pi to change it.
 
-Use the same wrappers for `PMNOTE:` and `PMIGNORE:`. Proofmark recognises `.sh`, `.bash`, `.bats` and extensionless Bash scripts with a Bash shebang; TypeScript includes `.tsx`, `.mts`, and `.cts`. Strings, Markdown code examples, and unsupported or syntactically ambiguous files don’t trigger turns.
+Use the same wrappers for `PMNOTE:` and `PMIGNORE:`. Quarto (`.qmd`) and R Markdown (`.Rmd`) use Markdown comments in prose; marks inside fenced code chunks do not run. Proofmark recognises `.sh`, `.bash`, `.bats` and extensionless Bash scripts with a Bash shebang; TypeScript includes `.tsx`, `.mts`, and `.cts`. Strings, Markdown code examples, and unsupported or syntactically ambiguous files don’t trigger turns.
 
 Nothing fires on activation. A file’s **first observed save** sends all eligible requests it contains, including older ones. After that, only added, changed, or newly unblocked requests fire. A save has to generate a filesystem event. Put drafts below `PMIGNORE:` and move the boundary down to send them when ready. Each request gets a separate turn in order; unchanged marks remain in the source without replaying in that watcher session. Restarting the watcher resets that history. Manual and automated writes are indistinguishable to the watcher. The cutoff prevents dispatch and keeps draft text out of the generated request; it does not hide that text from Pi if the agent reads the source file.
 

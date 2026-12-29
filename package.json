@@ -1,6 +1,6 @@
 {
 	"name": "pi-proofmark",
-	"version": "0.1.0",
+	"version": "0.1.1",
 	"description": "Ask questions or request edits in Pi from source comments.",
 	"author": "Kao Felix",
 	"license": "MIT",

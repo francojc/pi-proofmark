@@ -14,6 +14,8 @@ const fileLanguages = new Map(
 	Object.entries({
 		".md": "markdown",
 		".markdown": "markdown",
+		".qmd": "markdown",
+		".rmd": "markdown",
 		".html": "html",
 		".htm": "html",
 		".lua": "lua",
